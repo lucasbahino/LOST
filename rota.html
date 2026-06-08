@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Calculadora de Rotas</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<style>
+  #map { width: 100%; height: 80vh; }
+</style>
+</head>
+<body>
+
+<h2>Calculadora de Rotas</h2>
+
+<label>Origem:</label>
+<input id="origem" type="text" placeholder="Ex: Curitiba, PR">
+
+<label>Destino:</label>
+<input id="destino" type="text" placeholder="Ex: Paranaguá, PR">
+
+<button onclick="calcular()">Calcular Rota</button>
+<button onclick="limpar()">Limpar</button>
+
+<p id="resultado"></p>
+<p><small>Clique no mapa para definir os pontos</small></p>
+
+<div id="map"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+  const mapa = L.map('map').setView([-25.2521, -52.0215], 7);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap'
+  }).addTo(mapa);
+
+  let marcadores = [];
+  let rotaLayer = null;
+  let cliques = 0;
+
+  // Clique no mapa: alterna entre definir origem e destino
+  mapa.on('click', function(e) {
+    const coord = `${e.latlng.lat.toFixed(6)},${e.latlng.lng.toFixed(6)}`;
+    if (cliques % 2 === 0) {
+      document.getElementById('origem').value = coord;
+    } else {
+      document.getElementById('destino').value = coord;
+    }
+    cliques++;
+  });
+
+  // Converte endereço em coordenadas via Nominatim
+  async function geocodificar(texto) {
+    const match = texto.trim().match(/^(-?\d+\.?\d*),\s*(-?\d+\.?\d*)$/);
+    if (match) return { lat: parseFloat(match[1]), lng: parseFloat(match[2]) };
+
+    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(texto)}&format=json&limit=1`;
+    const res = await fetch(url, { headers: { 'Accept-Language': 'pt-BR' } });
+    const data = await res.json();
+    if (!data.length) throw new Error(`Endereço não encontrado: "${texto}"`);
+    return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+  }
+
+  // Calcula e desenha a rota via OSRM
+  async function calcular() {
+    const origemTxt = document.getElementById('origem').value.trim();
+    const destinoTxt = document.getElementById('destino').value.trim();
+    const resultado = document.getElementById('resultado');
+
+    if (!origemTxt || !destinoTxt) {
+      alert('Preencha origem e destino.');
+      return;
+    }
+
+    resultado.textContent = 'Calculando...';
+    limparMapa();
+
+    try {
+      const [origem, destino] = await Promise.all([
+        geocodificar(origemTxt),
+        geocodificar(destinoTxt)
+      ]);
+
+      // Adiciona marcadores no mapa
+      const mOrig = L.marker([origem.lat, origem.lng]).addTo(mapa).bindPopup('Origem').openPopup();
+      const mDest = L.marker([destino.lat, destino.lng]).addTo(mapa).bindPopup('Destino');
+      marcadores = [mOrig, mDest];
+
+      // Busca rota real via OSRM
+      const url = `https://router.project-osrm.org/route/v1/driving/${origem.lng},${origem.lat};${destino.lng},${destino.lat}?overview=full&geometries=geojson`;
+      const res = await fetch(url);
+      const data = await res.json();
+
+      if (!data.routes?.length) throw new Error('Rota não encontrada.');
+
+      const route = data.routes[0];
+      const distKm = (route.distance / 1000).toFixed(1);
+      const tempoMin = Math.round(route.duration / 60);
+      const h = Math.floor(tempoMin / 60);
+      const min = tempoMin % 60;
+      const tempo = h > 0 ? `${h}h ${min}min` : `${min}min`;
+
+      // Desenha a rota no mapa
+      rotaLayer = L.geoJSON(route.geometry, {
+        style: { color: 'blue', weight: 5, opacity: 0.8 }
+      }).addTo(mapa);
+
+      mapa.fitBounds(rotaLayer.getBounds(), { padding: [30, 30] });
+
+      resultado.textContent = `Distância: ${distKm} km | Tempo estimado: ${tempo}`;
+
+    } catch (err) {
+      resultado.textContent = `Erro: ${err.message}`;
+    }
+  }
+
+  function limparMapa() {
+    marcadores.forEach(m => mapa.removeLayer(m));
+    marcadores = [];
+    if (rotaLayer) { mapa.removeLayer(rotaLayer); rotaLayer = null; }
+  }
+
+  function limpar() {
+    limparMapa();
+    document.getElementById('origem').value = '';
+    document.getElementById('destino').value = '';
+    document.getElementById('resultado').textContent = '';
+    cliques = 0;
+    mapa.setView([-25.2521, -52.0215], 7);
+  }
+
+  document.addEventListener('keydown', e => { if (e.key === 'Enter') calcular(); });
+</script>
+</body>
+</html>
